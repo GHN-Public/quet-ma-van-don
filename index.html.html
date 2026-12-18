@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Khôi Phục Mã Vận Đơn</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Tesseract.js v5 -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <!-- JsBarcode -->
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: contain;
+        }
+        /* Hiệu ứng tia quét trong khung định vị */
+        @keyframes scanLine {
+            0% { top: 8%; opacity: 0.2; }
+            50% { top: 88%; opacity: 0.9; }
+            100% { top: 8%; opacity: 0.2; }
+        }
+        .scan-line {
+            animation: scanLine 2s ease-in-out infinite;
+        }
+        /* Đảm bảo QRCode căn giữa và sắc nét */
+        #qrcode-container img, #qrcode-container canvas,
+        #fullscreen-qr img, #fullscreen-qr canvas {
+            margin: 0 auto;
+            image-rendering: pixelated;
+        }
+        /* Ẩn thanh cuộn ngang cho danh sách chip */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+    <!-- Thông báo Toast (thay thế alert) -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] hidden transition-all duration-300 max-w-[90vw] w-max">
+        <div id="toast-content" class="bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
+            <span id="toast-message"></span>
+        </div>
+    </div>
+
+    <!-- Header gọn gàng -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 px-4 py-3 flex items-center justify-between shadow-sm">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-sm">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2m10 0h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 8v8m4-8v8m4-8v8m4-8v8" />
+                </svg>
+            </div>
+            <div>
+                <h1 class="text-base font-bold text-slate-900 leading-tight">Khôi Phục Mã Vận Đơn</h1>
+                <p class="text-[11px] text-slate-500 font-medium">Quét chữ OCR &rarr; Tạo mã vạch / QR</p>
+            </div>
+        </div>
+        <span id="ocr-engine-badge" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+            Đang tải OCR...
+        </span>
+    </header>
+
+    <!-- Nội dung chính -->
+    <main class="flex-1 w-full max-w-lg mx-auto p-3 space-y-4 pb-10">
+
+        <!-- KHU VỰC 1: CAMERA & QUÉT OCR -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <!-- Khung Camera -->
+            <div id="camera-wrapper" class="relative w-full aspect-[4/3] bg-slate-950 overflow-hidden flex items-center justify-center">
+                <video id="camera-video" class="w-full h-full object-cover" autoplay playsinline muted></video>
+
+                <!-- Lớp phủ tối xung quanh khung định vị -->
+                <div id="camera-overlay" class="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
+                    <!-- Vùng mờ phía trên -->
+                    <div class="w-full flex-1 bg-black/55 flex items-end justify-center pb-2">
+                        <span class="text-white/95 text-xs font-medium bg-black/50 px-3 py-1 rounded-full backdrop-blur-sm">
+                            Đưa dòng chữ Mã vận đơn vào khung này
+                        </span>
+                    </div>
+                    <!-- Hàng giữa chứa khung định vị -->
+                    <div class="w-full flex items-center">
+                        <div class="flex-1 h-24 bg-black/55"></div>
+                        <!-- Khung chữ nhật định vị nằm ngang -->
+                        <div id="scan-reticle" class="relative w-[82%] h-24 border-2 border-emerald-400 rounded-xl shadow-[0_0_0_1px_rgba(0,0,0,0.3)] overflow-hidden">
+                            <!-- 4 góc nhấn -->
+                            <div class="absolute top-0 left-0 w-4 h-4 border-t-4 border-l-4 border-emerald-400 rounded-tl-md"></div>
+                            <div class="absolute top-0 right-0 w-4 h-4 border-t-4 border-r-4 border-emerald-400 rounded-tr-md"></div>
+                            <div class="absolute bottom-0 left-0 w-4 h-4 border-b-4 border-l-4 border-emerald-400 rounded-bl-md"></div>
+                            <div class="absolute bottom-0 right-0 w-4 h-4 border-b-4 border-r-4 border-emerald-400 rounded-br-md"></div>
+                            <!-- Tia quét -->
+                            <div class="scan-line absolute left-2 right-2 h-0.5 bg-emerald-400 shadow-[0_0_8px_#34d399]"></div>
+                        </div>
+                        <div class="flex-1 h-24 bg-black/55"></div>
+                    </div>
+                    <!-- Vùng mờ phía dưới -->
+                    <div class="w-full flex-1 bg-black/55 flex items-start justify-center pt-2">
+                        <span class="text-white/75 text-[11px]">Giữ chắc tay, tránh lóa sáng trên băng keo</span>
+                    </div>
+                </div>
+
+                <!-- Giao diện khi không mở được Camera -->
+                <div id="camera-error-box" class="hidden absolute inset-0 bg-slate-900 text-white p-5 flex flex-col items-center justify-center text-center z-10">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10 text-amber-400 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    <p id="camera-error-msg" class="text-sm font-medium text-slate-200 mb-3">
+                        Không thể truy cập camera trực tiếp.
+                    </p>
+                    <div class="flex flex-wrap gap-2 justify-center">
+                        <button id="btn-retry-camera" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold rounded-xl transition">
+                            Thử mở lại Camera
+                        </button>
+                        <label for="file-upload-input" class="px-3.5 py-2 bg-slate-700 hover:bg-slate-600 active:scale-95 text-white text-xs font-semibold rounded-xl cursor-pointer transition">
+                            Chụp / Chọn ảnh
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Nút Flash nổi góc trên phải -->
+                <button id="btn-flash" class="hidden absolute top-3 right-3 z-20 w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-sm active:scale-90 transition" title="Bật/Tắt đèn Flash">
+                    <svg id="icon-flash-off" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Thanh tiến trình OCR -->
+            <div id="ocr-progress-box" class="hidden px-4 py-3 bg-blue-50 border-t border-blue-100">
+                <div class="flex items-center justify-between text-xs font-semibold text-blue-800 mb-1.5">
+                    <span id="ocr-status-text" class="flex items-center gap-2">
+                        <svg class="animate-spin h-4 w-4 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Đang nhận diện ký tự...
+                    </span>
+                    <span id="ocr-percent">0%</span>
+                </div>
+                <div class="w-full bg-blue-200 rounded-full h-2 overflow-hidden">
+                    <div id="ocr-progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-150" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <!-- Nút điều khiển chính dưới Camera -->
+            <div class="p-3.5 space-y-2.5 bg-white">
+                <button id="btn-scan-now" class="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none text-white font-bold text-base rounded-xl shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    Quét mã ngay
+                </button>
+
+                <div class="flex items-center gap-2">
+                    <label for="file-upload-input" class="flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                        Chọn / Chụp ảnh từ máy
+                    </label>
+                    <input id="file-upload-input" type="file" accept="image/*" capture="environment" class="hidden" />
+                </div>
+            </div>
+        </section>
+
+        <!-- KHU VỰC 2: GỢI Ý MÃ NHẬN DIỆN ĐƯỢC (CHIPS) -->
+        <section id="candidates-section" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5">
+            <div class="flex items-center justify-between mb-2">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Chọn nhanh mã nhận diện được</h2>
+                <span class="text-[11px] text-slate-400">Bấm để đổi mã</span>
+            </div>
+            <div id="candidates-list" class="flex flex-wrap gap-2">
+                <!-- Các nút chip sẽ được chèn bằng JS -->
+            </div>
+        </section>
+
+        <!-- KHU VỰC 3: HIỂN THỊ MÃ VẠCH / MÃ QR TÁI TẠO -->
+        <section id="result-section" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+            <!-- Chuyển đổi chế độ hiển thị -->
+            <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-bold text-slate-800">Mã khôi phục</h2>
+                <div class="inline-flex bg-slate-100 p-1 rounded-xl">
+                    <button data-mode="barcode" class="mode-btn px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-blue-600 shadow-sm transition">
+                        Mã vạch
+                    </button>
+                    <button data-mode="qr" class="mode-btn px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">
+                        Mã QR
+                    </button>
+                    <button data-mode="both" class="mode-btn px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">
+                        Cả hai
+                    </button>
+                </div>
+            </div>
+
+            <!-- Khung nền trắng tuyệt đối (Quiet Zone rộng) để súng scan bắn -->
+            <div id="code-display-card" class="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-5 flex flex-col items-center justify-center min-h-[160px] space-y-4">
+                <!-- Trạng thái trống -->
+                <div id="empty-code-placeholder" class="text-center py-4">
+                    <p class="text-sm font-medium text-slate-400">Chưa có mã vận đơn</p>
+                    <p class="text-xs text-slate-400 mt-1">Quét camera hoặc nhập mã vào ô bên dưới</p>
+                </div>
+
+                <!-- Mã vạch Code 128 -->
+                <div id="barcode-wrapper" class="hidden w-full flex flex-col items-center bg-white py-2 px-3">
+                    <svg id="barcode-svg" class="max-w-full h-auto"></svg>
+                </div>
+
+                <!-- Mã QR -->
+                <div id="qr-wrapper" class="hidden flex flex-col items-center bg-white p-3">
+                    <div id="qrcode-container"></div>
+                </div>
+            </div>
+
+            <!-- Ô sửa nhanh ký tự (cập nhật ngay lập tức) -->
+            <div class="space-y-1.5">
+                <label for="tracking-input" class="block text-xs font-semibold text-slate-600">
+                    Sửa nhanh mã (nếu OCR đọc nhầm O/0, I/1...):
+                </label>
+                <div class="relative flex items-center">
+                    <input
+                        id="tracking-input"
+                        type="text"
+                        placeholder="VD: GRLGTYEU hoặc SPXVN..."
+                        autocomplete="off"
+                        autocapitalize="characters"
+                        spellcheck="false"
+                        class="w-full pl-3.5 pr-10 py-3 bg-slate-50 border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl text-base font-bold tracking-wider uppercase text-slate-900 outline-none transition"
+                    />
+                    <button id="btn-clear-input" class="hidden absolute right-2.5 p-1.5 text-slate-400 hover:text-slate-600 rounded-lg" title="Xóa ô nhập">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Nút hành động: Phóng to & Sao chép -->
+            <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button id="btn-fullscreen" disabled class="py-3 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none text-white font-bold text-sm rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                    </svg>
+                    Phóng to để quét
+                </button>
+                <button id="btn-copy" disabled class="py-3 px-3 bg-slate-800 hover:bg-slate-900 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none text-white font-bold text-sm rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    Sao chép mã
+                </button>
+            </div>
+        </section>
+
+        <!-- KHU VỰC 4: LỊCH SỬ QUÉT GẦN ĐÂY -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Lịch sử gần đây
+                </h2>
+                <button id="btn-clear-history" class="hidden text-xs font-semibold text-red-600 hover:text-red-700 px-2 py-1 rounded-lg hover:bg-red-50 transition">
+                    Xóa lịch sử
+                </button>
+            </div>
+
+            <!-- Hộp xác nhận xóa lịch sử (thay thế confirm()) -->
+            <div id="confirm-clear-box" class="hidden bg-red-50 border border-red-200 rounded-xl p-3 flex items-center justify-between gap-2">
+                <span class="text-xs font-medium text-red-800">Xóa toàn bộ lịch sử?</span>
+                <div class="flex gap-1.5">
+                    <button id="btn-cancel-clear" class="px-2.5 py-1 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg">Hủy</button>
+                    <button id="btn-confirm-clear" class="px-2.5 py-1 bg-red-600 text-white text-xs font-semibold rounded-lg">Xóa</button>
+                </div>
+            </div>
+
+            <div id="history-list" class="divide-y divide-slate-100">
+                <p class="text-xs text-slate-400 text-center py-3">Chưa có mã nào được lưu.</p>
+            </div>
+        </section>
+    </main>
+
+    <!-- Canvas ẩn dùng để cắt và tiền xử lý ảnh trước khi đưa vào OCR -->
+    <canvas id="process-canvas" class="hidden"></canvas>
+
+    <!-- CHẾ ĐỘ TOÀN MÀN HÌNH (PHÓNG TO ĐỂ SÚNG SCAN BẮN) -->
+    <div id="fullscreen-modal" class="hidden fixed inset-0 z-50 bg-white flex flex-col justify-between p-4 select-none">
+        <!-- Thanh trên -->
+        <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Chế độ quét súng</span>
+            <button id="btn-close-fullscreen" class="px-4 py-2 bg-slate-900 text-white text-sm font-bold rounded-xl shadow active:scale-95 transition">
+                Đóng ✕
+            </button>
+        </div>
+
+        <!-- Vùng hiển thị mã siêu nét ở giữa -->
+        <div class="flex-1 flex flex-col items-center justify-center overflow-hidden">
+            <div id="fullscreen-content" class="flex flex-col items-center justify-center transition-transform duration-200">
+                <svg id="fullscreen-barcode" class="hidden max-w-[92vw]"></svg>
+                <div id="fullscreen-qr" class="hidden p-4 bg-white"></div>
+                <p id="fullscreen-code-text" class="mt-4 text-2xl font-extrabold tracking-widest text-black"></p>
+            </div>
+        </div>
+
+        <!-- Nút xoay ngang mã vạch trên màn hình hẹp -->
+        <div class="flex justify-center pb-2">
+            <button id="btn-rotate-fullscreen" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl flex items-center gap-2 transition">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                Xoay ngang 90° (phóng to mã vạch)
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ỨNG DỤNG KHÔI PHỤC MÃ VẬN ĐƠN
+         * Tác vụ: Camera OCR (Tesseract.js) -> Lọc mã vận đơn VN -> Tái tạo Code 128 & QR Code
+         */
+
+        // --- TRẠNG THÁI ỨNG DỤNG ---
+        const state = {
+            stream: null,
+            videoTrack: null,
+            torchOn: false,
+            ocrWorker: null,
+            ocrReady: false,
+            isScanning: false,
+            currentCode: '',
+            displayMode: 'barcode', // 'barcode' | 'qr' | 'both'
+            isRotated: false,
+            history: []
+        };
+
+        const HISTORY_KEY = 'vn_waybill_recovery_history_v1';
+        const MAX_HISTORY = 15;
+
+        // Danh sách từ khóa nhiễu phổ biến trên tem vận chuyển VN cần bỏ qua
+        const NOISE_WORDS = new Set([
+            'MAVANDON', 'VANDON', 'MADONHANG', 'DONHANG', 'GIAOHANG', 'GIAOHANGNHANH',
+            'HANGNHANH', 'SHOPEE', 'EXPRESS', 'VIETTEL', 'VIETTELPOST', 'NGUOIGUI',
+            'NGUOINHAN', 'PHUONG', 'QUAN', 'THANHPHO', 'TINH', 'VIETNAM', 'HOTLINE',
+            'TIEN', 'THUHO', 'KHONG', 'DONGKIEM', 'KHOILUONG', 'NGAYDAT', 'GHICHU'
+        ]);
+
+        // --- THAM CHIẾU DOM ---
+        const videoEl = document.getElementById('camera-video');
+        const reticleEl = document.getElementById('scan-reticle');
+        const cameraErrorBox = document.getElementById('camera-error-box');
+        const cameraErrorMsg = document.getElementById('camera-error-msg');
+        const btnRetryCamera = document.getElementById('btn-retry-camera');
+        const btnFlash = document.getElementById('btn-flash');
+        const btnScanNow = document.getElementById('btn-scan-now');
+        const fileUploadInput = document.getElementById('file-upload-input');
+
+        const ocrBadge = document.getElementById('ocr-engine-badge');
+        const ocrProgressBox = document.getElementById('ocr-progress-box');
+        const ocrStatusText = document.getElementById('ocr-status-text');
+        const ocrPercent = document.getElementById('ocr-percent');
+        const ocrProgressBar = document.getElementById('ocr-progress-bar');
+
+        const candidatesSection = document.getElementById('candidates-section');
+        const candidatesList = document.getElementById('candidates-list');
+
+        const trackingInput = document.getElementById('tracking-input');
+        const btnClearInput = document.getElementById('btn-clear-input');
+        const emptyPlaceholder = document.getElementById('empty-code-placeholder');
+        const barcodeWrapper = document.getElementById('barcode-wrapper');
+        const qrWrapper = document.getElementById('qr-wrapper');
+        const qrcodeContainer = document.getElementById('qrcode-container');
+        const btnFullscreen = document.getElementById('btn-fullscreen');
+        const btnCopy = document.getElementById('btn-copy');
+
+        const historyListEl = document.getElementById('history-list');
+        const btnClearHistory = document.getElementById('btn-clear-history');
+        const confirmClearBox = document.getElementById('confirm-clear-box');
+        const btnCancelClear = document.getElementById('btn-cancel-clear');
+        const btnConfirmClear = document.getElementById('btn-confirm-clear');
+
+        const fullscreenModal = document.getElementById('fullscreen-modal');
+        const fullscreenContent = document.getElementById('fullscreen-content');
+        const fullscreenBarcode = document.getElementById('fullscreen-barcode');
+        const fullscreenQr = document.getElementById('fullscreen-qr');
+        const fullscreenCodeText = document.getElementById('fullscreen-code-text');
+        const btnCloseFullscreen = document.getElementById('btn-close-fullscreen');
+        const btnRotateFullscreen = document.getElementById('btn-rotate-fullscreen');
+
+        const processCanvas = document.getElementById('process-canvas');
+        const toastEl = document.getElementById('toast');
+        const toastMessageEl = document.getElementById('toast-message');
+
+        // --- TIỆN ÍCH THÔNG BÁO TOAST ---
+        let toastTimer = null;
+        function showToast(msg, duration = 2400) {
+            toastMessageEl.textContent = msg;
+            toastEl.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toastEl.classList.add('hidden');
+            }, duration);
+        }
+
+        // --- 1. KHỞI TẠO CAMERA ---
+        async function initCamera() {
+            cameraErrorBox.classList.add('hidden');
+            btnFlash.classList.add('hidden');
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showCameraError('Trình duyệt không hỗ trợ mở camera trực tiếp. Hãy dùng nút "Chụp / Chọn ảnh" bên dưới.');
+                return;
+            }
+
+            try {
+                // Dừng stream cũ nếu có
+                if (state.stream) {
+                    state.stream.getTracks().forEach(t => t.stop());
+                }
+
+                const constraints = {
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    }
+                };
+
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                state.stream = stream;
+                videoEl.srcObject = stream;
+
+                const tracks = stream.getVideoTracks();
+                if (tracks.length > 0) {
+                    state.videoTrack = tracks[0];
+                    // Kiểm tra hỗ trợ đèn Flash (torch)
+                    if (typeof state.videoTrack.getCapabilities === 'function') {
+                        const caps = state.videoTrack.getCapabilities();
+                        if (caps && caps.torch) {
+                            btnFlash.classList.remove('hidden');
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error('Lỗi camera:', err);
+                let msg = 'Không thể mở camera. Vui lòng cấp quyền camera hoặc dùng nút "Chụp / Chọn ảnh".';
+                if (err.name === 'NotAllowedError') {
+                    msg = 'Bạn chưa cấp quyền Camera cho trình duyệt. Hãy cấp quyền hoặc dùng nút "Chụp / Chọn ảnh".';
+                } else if (err.name === 'NotFoundError') {
+                    msg = 'Không tìm thấy camera trên thiết bị. Hãy dùng nút "Chụp / Chọn ảnh".';
+                }
+                showCameraError(msg);
+            }
+        }
+
+        function showCameraError(msg) {
+            cameraErrorMsg.textContent = msg;
+            cameraErrorBox.classList.remove('hidden');
+        }
+
+        // Bật / Tắt đèn Flash
+        async function toggleFlash() {
+            if (!state.videoTrack) return;
+            try {
+                state.torchOn = !state.torchOn;
+                await state.videoTrack.applyConstraints({
+                    advanced: [{ torch: state.torchOn }]
+                });
+                btnFlash.classList.toggle('bg-amber-500', state.torchOn);
+                btnFlash.classList.toggle('bg-black/60', !state.torchOn);
+                showToast(state.torchOn ? 'Đã bật đèn Flash' : 'Đã tắt đèn Flash', 1500);
+            } catch (err) {
+                console.error('Lỗi bật flash:', err);
+                showToast('Thiết bị không hỗ trợ điều khiển đèn Flash');
+            }
+        }
+
+        // --- 2. KHỞI TẠO TESSERACT OCR WORKER ---
+        async function initOCRWorker() {
+            try {
+                const worker = await Tesseract.createWorker('eng', 1, {
+                    logger: m => {
+                        if (state.isScanning && m.status === 'recognizing text') {
+                            const pct = Math.round((m.progress || 0) * 100);
+                            ocrPercent.textContent = pct + '%';
+                            ocrProgressBar.style.width = pct + '%';
+                        }
+                    }
+                });
+
+                await worker.setParameters({
+                    tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-',
+                    tessedit_pageseg_mode: '6' // Khối văn bản đồng nhất (1-2 dòng)
+                });
+
+                state.ocrWorker = worker;
+                state.ocrReady = true;
+                ocrBadge.textContent = 'OCR Sẵn sàng';
+                ocrBadge.className = 'text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800';
+            } catch (err) {
+                console.error('Lỗi khởi tạo Tesseract:', err);
+                ocrBadge.textContent = 'Lỗi tải OCR';
+                ocrBadge.className = 'text-[11px] font-semibold px-2.5 py-1 rounded-full bg-red-100 text-red-800';
+                showToast('Không tải được bộ nhận diện OCR. Kiểm tra kết nối mạng.');
+            }
+        }
+
+        // --- 3. CẮT ẢNH & TIỀN XỬ LÝ (ĐEN TRẮNG + TĂNG TƯƠNG PHẢN) ---
+        /**
+         * Tiền xử lý pixel trên canvas để chữ đen nổi bật trên nền trắng, giảm nhiễu băng keo
+         */
+        function preprocessCanvas(ctx, width, height) {
+            const imgData = ctx.getImageData(0, 0, width, height);
+            const data = imgData.data;
+            const contrast = 1.65; // Tăng độ tương phản
+            const intercept = 128 * (1 - contrast);
+
+            for (let i = 0; i < data.length; i += 4) {
+                // Chuyển sang thang xám (Luminance)
+                let gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+                // Tăng độ tương phản
+                gray = gray * contrast + intercept;
+                gray = Math.max(0, Math.min(255, gray));
+
+                data[i] = gray;
+                data[i + 1] = gray;
+                data[i + 2] = gray;
+            }
+            ctx.putImageData(imgData, 0, 0);
+        }
+
+        /**
+         * Cắt đúng vùng nằm trong khung định vị trên video (tính toán chính xác tỷ lệ object-cover)
+         */
+        function captureReticleFromVideo() {
+            const vw = videoEl.videoWidth;
+            const vh = videoEl.videoHeight;
+            if (!vw || !vh) return null;
+
+            const videoRect = videoEl.getBoundingClientRect();
+            const reticleRect = reticleEl.getBoundingClientRect();
+
+            // Tính tỷ lệ scale của object-fit: cover
+            const scale = Math.max(videoRect.width / vw, videoRect.height / vh);
+            const renderedWidth = vw * scale;
+            const renderedHeight = vh * scale;
+            const offsetX = (renderedWidth - videoRect.width) / 2;
+            const offsetY = (renderedHeight - videoRect.height) / 2;
+
+            // Tọa độ khung định vị trên frame gốc của video
+            const sx = Math.max(0, (reticleRect.left - videoRect.left + offsetX) / scale);
+            const sy = Math.max(0, (reticleRect.top - videoRect.top + offsetY) / scale);
+            const sw = Math.min(vw - sx, reticleRect.width / scale);
+            const sh = Math.min(vh - sy, reticleRect.height / scale);
+
+            // Phóng nhẹ nếu ảnh cắt hơi nhỏ để OCR đọc nét hơn
+            const targetScale = sw < 600 ? 1.5 : 1;
+            const cw = Math.round(sw * targetScale);
+            const ch = Math.round(sh * targetScale);
+
+            processCanvas.width = cw;
+            processCanvas.height = ch;
+            const ctx = processCanvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, cw, ch);
+
+            preprocessCanvas(ctx, cw, ch);
+            return processCanvas;
+        }
+
+        // --- 4. LỌC MÃ VẬN ĐƠN THÔNG MINH (REGEX) ---
+        function extractTrackingCandidates(rawText) {
+            if (!rawText) return [];
+            // Chuẩn hóa khoảng trắng và ký tự
+            const cleaned = rawText.toUpperCase().replace(/[^A-Z0-9-\s]/g, ' ');
+            const tokens = cleaned.split(/\s+/).map(t => t.replace(/^-+|-+$/g, '')).filter(Boolean);
+
+            const candidates = [];
+            const seen = new Set();
+
+            for (const token of tokens) {
+                // Mã vận đơn VN thường dài từ 6 đến 22 ký tự
+                if (token.length < 6 || token.length > 22) continue;
+                if (NOISE_WORDS.has(token)) continue;
+                // Loại bỏ chuỗi chỉ có 1 ký tự lặp lại (ví dụ IIIIII)
+                if (/^(.)\1+$/.test(token)) continue;
+
+                if (!seen.has(token)) {
+                    seen.add(token);
+                    candidates.push(token);
+                }
+            }
+
+            // Ưu tiên chuỗi có cả chữ và số hoặc chuỗi số dài (đặc trưng mã vận đơn GHN, SPX, GHTK, J&T, VTP)
+            candidates.sort((a, b) => {
+                const score = (str) => {
+                    let s = 0;
+                    if (/[A-Z]/.test(str) && /[0-9]/.test(str)) s += 20;
+                    if (/^(SPX|GHN|GHTK|VN|80|84|85|G[A-Z0-9]{7})/.test(str)) s += 15;
+                    if (str.length >= 8 && str.length <= 16) s += 10;
+                    return s;
+                };
+                return score(b) - score(a);
+            });
+
+            return candidates;
+        }
+
+        // --- 5. CHẠY NHẬN DIỆN OCR ---
+        async function runOCR(imageSource) {
+            if (state.isScanning) return;
+            if (!state.ocrReady || !state.ocrWorker) {
+                showToast('Bộ OCR đang khởi động, vui lòng đợi vài giây...');
+                return;
+            }
+
+            state.isScanning = true;
+            btnScanNow.disabled = true;
+            ocrProgressBox.classList.remove('hidden');
+            ocrPercent.textContent = '10%';
+            ocrProgressBar.style.width = '10%';
+
+            try {
+                const { data: { text } } = await state.ocrWorker.recognize(imageSource);
+                const candidates = extractTrackingCandidates(text);
+
+                if (candidates.length > 0) {
+                    renderCandidates(candidates);
+                    setActiveCode(candidates[0], true);
+                    showToast(`Đã nhận diện: ${candidates[0]}`);
+                } else {
+                    candidatesSection.classList.add('hidden');
+                    showToast('Không tìm thấy mã hợp lệ. Hãy đưa sát chữ hơn hoặc chụp rõ nét hơn!', 3200);
+                }
+            } catch (err) {
+                console.error('Lỗi OCR:', err);
+                showToast('Có lỗi khi nhận diện ảnh. Vui lòng thử lại.');
+            } finally {
+                state.isScanning = false;
+                btnScanNow.disabled = false;
+                ocrProgressBox.classList.add('hidden');
+                ocrPercent.textContent = '0%';
+                ocrProgressBar.style.width = '0%';
+            }
+        }
+
+        function renderCandidates(candidates) {
+            candidatesList.innerHTML = '';
+            if (candidates.length <= 1) {
+                candidatesSection.classList.add('hidden');
+                return;
+            }
+
+            candidatesSection.classList.remove('hidden');
+            candidates.forEach((code, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = code;
+                btn.className = idx === 0
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+                btn.addEventListener('click', () => {
+                    setActiveCode(code, true);
+                    // Cập nhật trạng thái nổi bật cho chip đang chọn
+                    Array.from(candidatesList.children).forEach(c => {
+                        c.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+                    });
+                    btn.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition';
+                });
+                candidatesList.appendChild(btn);
+            });
+        }
+
+        // --- 6. TÁI TẠO MÃ VẠCH (CODE128) & MÃ QR ---
+        function setActiveCode(code, saveToHistory = false) {
+            const cleanCode = (code || '').trim().toUpperCase();
+            state.currentCode = cleanCode;
+            trackingInput.value = cleanCode;
+            btnClearInput.classList.toggle('hidden', !cleanCode);
+
+            renderCodes();
+
+            if (cleanCode && saveToHistory) {
+                addToHistory(cleanCode);
+            }
+        }
+
+        function renderCodes() {
+            const code = state.currentCode;
+            const hasCode = code.length > 0;
+
+            btnFullscreen.disabled = !hasCode;
+            btnCopy.disabled = !hasCode;
+            emptyPlaceholder.classList.toggle('hidden', hasCode);
+
+            if (!hasCode) {
+                barcodeWrapper.classList.add('hidden');
+                qrWrapper.classList.add('hidden');
+                return;
+            }
+
+            const showBarcode = state.displayMode === 'barcode' || state.displayMode === 'both';
+            const showQR = state.displayMode === 'qr' || state.displayMode === 'both';
+
+            // Vẽ mã vạch CODE128 siêu nét
+            if (showBarcode) {
+                barcodeWrapper.classList.remove('hidden');
+                try {
+                    JsBarcode('#barcode-svg', code, {
+                        format: 'CODE128',
+                        lineColor: '#000000',
+                        background: '#FFFFFF',
+                        width: 2.2,
+                        height: 85,
+                        displayValue: true,
+                        font: 'Inter, monospace',
+                        fontOptions: 'bold',
+                        fontSize: 18,
+                        textMargin: 6,
+                        margin: 14 // Quiet zone rộng giúp súng scan dễ đọc
+                    });
+                } catch (e) {
+                    console.error('Lỗi tạo mã vạch:', e);
+                }
+            } else {
+                barcodeWrapper.classList.add('hidden');
+            }
+
+            // Vẽ mã QR
+            if (showQR) {
+                qrWrapper.classList.remove('hidden');
+                qrcodeContainer.innerHTML = '';
+                try {
+                    new QRCode(qrcodeContainer, {
+                        text: code,
+                        width: 170,
+                        height: 170,
+                        colorDark: '#000000',
+                        colorLight: '#FFFFFF',
+                        correctLevel: QRCode.CorrectLevel.M
+                    });
+                } catch (e) {
+                    console.error('Lỗi tạo QR:', e);
+                }
+            } else {
+                qrWrapper.classList.add('hidden');
+            }
+        }
+
+        // --- 7. CHẾ ĐỘ PHÓNG TO TOÀN MÀN HÌNH ---
+        function openFullscreen() {
+            if (!state.currentCode) return;
+            state.isRotated = false;
+            fullscreenContent.style.transform = 'rotate(0deg)';
+            fullscreenModal.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+
+            const code = state.currentCode;
+            fullscreenCodeText.textContent = code;
+
+            if (state.displayMode === 'qr') {
+                fullscreenBarcode.classList.add('hidden');
+                fullscreenQr.classList.remove('hidden');
+                btnRotateFullscreen.classList.add('hidden');
+                fullscreenQr.innerHTML = '';
+                new QRCode(fullscreenQr, {
+                    text: code,
+                    width: 260,
+                    height: 260,
+                    colorDark: '#000000',
+                    colorLight: '#FFFFFF',
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            } else {
+                fullscreenQr.classList.add('hidden');
+                fullscreenBarcode.classList.remove('hidden');
+                btnRotateFullscreen.classList.remove('hidden');
+                JsBarcode('#fullscreen-barcode', code, {
+                    format: 'CODE128',
+                    lineColor: '#000000',
+                    background: '#FFFFFF',
+                    width: 2.8,
+                    height: 120,
+                    displayValue: false,
+                    margin: 18
+                });
+            }
+        }
+
+        function closeFullscreen() {
+            fullscreenModal.classList.add('hidden');
+            document.body.style.overflow = '';
+        }
+
+        // --- 8. SAO CHÉP MÃ (TƯƠNG THÍCH IFRAME & MOBILE) ---
+        function copyCurrentCode() {
+            if (!state.currentCode) return;
+            try {
+                const tempInput = document.createElement('textarea');
+                tempInput.value = state.currentCode;
+                tempInput.style.position = 'fixed';
+                tempInput.style.opacity = '0';
+                document.body.appendChild(tempInput);
+                tempInput.focus();
+                tempInput.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(tempInput);
+                if (ok) {
+                    showToast(`Đã sao chép: ${state.currentCode}`);
+                } else {
+                    showToast('Không thể sao chép tự động, hãy chọn trực tiếp trong ô nhập.');
+                }
+            } catch (e) {
+                showToast('Lỗi sao chép mã.');
+            }
+        }
+
+        // --- 9. QUẢN LÝ LỊCH SỬ (LOCALSTORAGE) ---
+        function loadHistory() {
+            try {
+                const raw = localStorage.getItem(HISTORY_KEY);
+                state.history = raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                state.history = [];
+            }
+            renderHistory();
+        }
+
+        function saveHistory() {
+            try {
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history));
+            } catch (e) {
+                console.error('Lỗi lưu lịch sử:', e);
+            }
+        }
+
+        function addToHistory(code) {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
+                            ' - ' + now.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+
+            // Loại bỏ trùng lặp nếu mã đã có, đưa lên đầu danh sách
+            state.history = state.history.filter(item => item.code !== code);
+            state.history.unshift({ code, time: timeStr });
+
+            if (state.history.length > MAX_HISTORY) {
+                state.history = state.history.slice(0, MAX_HISTORY);
+            }
+            saveHistory();
+            renderHistory();
+        }
+
+        function renderHistory() {
+            if (state.history.length === 0) {
+                historyListEl.innerHTML = '<p class="text-xs text-slate-400 text-center py-3">Chưa có mã nào được lưu.</p>';
+                btnClearHistory.classList.add('hidden');
+                confirmClearBox.classList.add('hidden');
+                return;
+            }
+
+            btnClearHistory.classList.remove('hidden');
+            historyListEl.innerHTML = '';
+
+            state.history.forEach(item => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.className = 'w-full py-2.5 px-2 flex items-center justify-between hover:bg-slate-50 active:bg-slate-100 rounded-xl text-left transition';
+                row.innerHTML = `
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+                        <span class="text-sm font-bold tracking-wide text-slate-800">${item.code}</span>
+                    </div>
+                    <span class="text-[11px] font-medium text-slate-400">${item.time}</span>
+                `;
+                row.addEventListener('click', () => {
+                    setActiveCode(item.code, false);
+                    document.getElementById('result-section').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    showToast(`Đã mở lại mã: ${item.code}`, 1500);
+                });
+                historyListEl.appendChild(row);
+            });
+        }
+
+        // --- 10. GẮN SỰ KIỆN NGƯỜI DÙNG ---
+        btnRetryCamera.addEventListener('click', initCamera);
+        btnFlash.addEventListener('click', toggleFlash);
+
+        // Quét trực tiếp từ Camera
+        btnScanNow.addEventListener('click', () => {
+            const canvas = captureReticleFromVideo();
+            if (!canvas) {
+                showToast('Camera chưa sẵn sàng. Hãy dùng nút "Chụp / Chọn ảnh" bên dưới.');
+                return;
+            }
+            runOCR(canvas);
+        });
+
+        // Phương án dự phòng: Chọn / Chụp ảnh từ máy
+        fileUploadInput.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = () => {
+                // Thu gọn kích thước nếu ảnh quá lớn để xử lý nhanh trên điện thoại
+                const maxDim = 1200;
+                let w = img.width;
+                let h = img.height;
+                if (w > maxDim || h > maxDim) {
+                    const ratio = Math.min(maxDim / w, maxDim / h);
+                    w = Math.round(w * ratio);
+                    h = Math.round(h * ratio);
+                }
+                processCanvas.width = w;
+                processCanvas.height = h;
+                const ctx = processCanvas.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(img, 0, 0, w, h);
+                preprocessCanvas(ctx, w, h);
+                URL.revokeObjectURL(url);
+                runOCR(processCanvas);
+            };
+            img.onerror = () => {
+                URL.revokeObjectURL(url);
+                showToast('Không thể đọc file ảnh này.');
+            };
+            img.src = url;
+            // Reset input để có thể chọn lại cùng 1 file nếu muốn
+            fileUploadInput.value = '';
+        });
+
+        // Chuyển chế độ Mã vạch / Mã QR / Cả hai
+        document.querySelectorAll('.mode-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.displayMode = btn.dataset.mode;
+                document.querySelectorAll('.mode-btn').forEach(b => {
+                    b.className = 'mode-btn px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+                });
+                btn.className = 'mode-btn px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-blue-600 shadow-sm transition';
+                renderCodes();
+            });
+        });
+
+        // Sửa nhanh ký tự trong ô nhập liệu -> cập nhật mã vạch ngay lập tức
+        let saveHistoryDebounce = null;
+        trackingInput.addEventListener('input', (e) => {
+            const val = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+            if (e.target.value !== val) {
+                e.target.value = val;
+            }
+            state.currentCode = val;
+            btnClearInput.classList.toggle('hidden', !val);
+            renderCodes();
+
+            clearTimeout(saveHistoryDebounce);
+            if (val.length >= 6) {
+                saveHistoryDebounce = setTimeout(() => addToHistory(val), 1200);
+            }
+        });
+
+        btnClearInput.addEventListener('click', () => {
+            setActiveCode('', false);
+            trackingInput.focus();
+        });
+
+        btnFullscreen.addEventListener('click', openFullscreen);
+        btnCloseFullscreen.addEventListener('click', closeFullscreen);
+        btnRotateFullscreen.addEventListener('click', () => {
+            state.isRotated = !state.isRotated;
+            fullscreenContent.style.transform = state.isRotated ? 'rotate(90deg) scale(1.15)' : 'rotate(0deg)';
+        });
+
+        btnCopy.addEventListener('click', copyCurrentCode);
+
+        // Xóa lịch sử (không dùng confirm())
+        btnClearHistory.addEventListener('click', () => {
+            confirmClearBox.classList.remove('hidden');
+        });
+        btnCancelClear.addEventListener('click', () => {
+            confirmClearBox.classList.add('hidden');
+        });
+        btnConfirmClear.addEventListener('click', () => {
+            state.history = [];
+            saveHistory();
+            renderHistory();
+            confirmClearBox.classList.add('hidden');
+            showToast('Đã xóa toàn bộ lịch sử');
+        });
+
+        // --- KHỞI CHẠY KHI TẢI TRANG ---
+        window.addEventListener('DOMContentLoaded', () => {
+            loadHistory();
+            initCamera();
+            initOCRWorker();
+        });
+    </script>
+</body>
+</html>
